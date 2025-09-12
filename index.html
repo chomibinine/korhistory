@@ -9,7 +9,7 @@
         @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&display=swap');
 
         :root {
-    --primary-color: #fbc02d;      /* 메인 색 (노란 계열) */
+    --primary-color: #D4AF37;      /* 메인 색 (노란 계열) */
     --correct-color: #fdd835;      /* 정답 색 */
     --incorrect-color: #ea4335;    /* 오답 색 (붉은색) */
     --xp-color: #ffeb3b;           /* 경험치 색 */
@@ -785,6 +785,19 @@ body.dark-mode #quiz-selection .range-header {
 /* 첫화면의 중학/고등 스위치가 남아있다면 숨김 처리 */
 #start-screen .scope-ctrl { display: none !important; }
 </style>
+
+<style>
+/* === Ad Bridge Safe Padding === */
+body.banner-on #app-container { padding-bottom: 60px !important; }
+
+/* === Dev Panel (hidden by default; toggle with 5 taps on <h1>) === */
+#dev-ad-panel{position:fixed;right:10px;bottom:70px;z-index:99999;background:#ffffffee;border:1px solid #ddd;border-radius:12px;box-shadow:0 6px 18px rgba(0,0,0,.15);padding:10px;display:none;max-width:90vw}
+#dev-ad-panel h3{margin:0 0 8px 0;font-size:14px}
+#dev-ad-panel .row{display:flex;flex-wrap:wrap;gap:6px}
+#dev-ad-panel button{font-size:12px;padding:6px 10px;border-radius:8px;border:1px solid #bbb;background:#fafafa}
+#dev-ad-panel .close{position:absolute;top:6px;right:8px;font-size:16px;border:none;background:transparent}
+</style>
+
 </head>
 <body>
 <div id="user-message"></div>
@@ -2101,6 +2114,193 @@ document.addEventListener('DOMContentLoaded', function(){
   if(radio){ radio.checked = true; }
   try { applyScope(saved); } catch(_) {}
 });
+</script>
+
+
+<!-- === Ad Bridge Hooks & Dev Test Panel (for WebView test ads) === -->
+<script>
+(function(){
+  function setBannerSafePadding(on){ document.body.classList.toggle('banner-on', !!on); }
+  function safe(fn){ try{ fn&&fn(); }catch(e){} }
+  function openHintFallback(){
+    if(typeof window.showHint==='function'){ window.showHint(); }
+    else { document.getElementById('hint-btn')?.dispatchEvent(new Event('click')); }
+  }
+  // Reward callbacks (called by native)
+  window.__onRewarded = function(tag){ safe(()=>window.resumeTimer&&window.resumeTimer()); openHintFallback(); };
+  window.__onRewardFailed = function(tag){ safe(()=>window.resumeTimer&&window.resumeTimer()); };
+
+  // Hook hint button → rewarded
+  function hookHint(){
+    const hb=document.getElementById('hint-btn');
+    if(!hb) return;
+    hb.addEventListener('click', function(ev){
+      if(window.adBridge && typeof window.adBridge.showRewarded==='function'){
+        ev.preventDefault();
+        safe(()=>window.pauseTimer&&window.pauseTimer());
+        window.adBridge.showRewarded('hint');
+      }
+    }, {capture:true});
+  }
+
+  // Optional initial banner show
+  function maybeShowBanner(){
+    if(window.adBridge && typeof window.adBridge.showBanner==='function'){
+      window.adBridge.showBanner('ADAPTIVE'); // FIXED | ADAPTIVE | MREC
+      setBannerSafePadding(true);
+    } else {
+      setBannerSafePadding(false);
+    }
+  }
+
+  document.addEventListener('DOMContentLoaded', function(){
+    hookHint();
+    // maybeShowBanner(); // 필요 시 주석 해제
+    // attachDevPanel(); // disabled
+  });
+
+  // Dev panel with all test calls
+  function // attachDevPanel(); // disabled{
+    const h1 = document.querySelector('h1');
+    let taps = 0, tmr;
+    function togglePanel(show){
+      const panel = document.getElementById('dev-ad-panel');
+      if(!panel) return;
+      panel.style.display = show ? 'block' : 'none';
+    }
+    function ensurePanel(){
+      if(document.getElementById('dev-ad-panel')) return;
+      const panel = document.createElement('div');
+      panel.id='dev-ad-panel';
+      panel.innerHTML = `
+        <button class="close" title="close">×</button>
+        <h3>Ad Test Panel</h3>
+        <div class="row">
+          <button data-cmd="bannerFixed">Banner</button>
+          <button data-cmd="bannerAdaptive">Adaptive</button>
+          <button data-cmd="mrec">MREC</button>
+          <button data-cmd="hideBanner">Hide Banner</button>
+          <button data-cmd="interstitial">Interstitial</button>
+          <button data-cmd="rewarded">Rewarded</button>
+          <button data-cmd="rewardedInterstitial">Rewarded Interstitial</button>
+          <button data-cmd="appOpen">App Open</button>
+          <button data-cmd="native">Native</button>
+          <button data-cmd="nativeVideo">Native Video</button>
+          <button data-cmd="hideNative">Hide Native</button>
+        </div>`;
+      document.body.appendChild(panel);
+      panel.querySelector('.close').addEventListener('click', ()=>togglePanel(false));
+      panel.addEventListener('click', function(e){
+        if(!(e.target instanceof Element)) return;
+        const cmd = e.target.getAttribute('data-cmd');
+        if(!cmd) return;
+        if(window.testAds && typeof window.testAds[cmd]==='function'){
+          window.testAds[cmd]();
+        } else {
+          alert('adBridge not ready in WebView');
+        }
+      });
+    }
+    function arm(){
+      ensurePanel();
+      // Open panel via 5 taps in 2s on <h1>
+      if(!h1) return;
+      h1.addEventListener('click', function(){
+        clearTimeout(tmr);
+        taps++;
+        if(taps>=5){ togglePanel(true); taps=0; return; }
+        tmr = setTimeout(()=>{ taps=0; }, 2000);
+      });
+    }
+    arm();
+  }
+
+  // Global test shim to call native via JS interface
+  window.testAds = {
+    bannerFixed: () => window.adBridge?.showBanner && window.adBridge.showBanner('FIXED'),
+    bannerAdaptive: () => window.adBridge?.showBanner && window.adBridge.showBanner('ADAPTIVE'),
+    mrec: () => window.adBridge?.showBanner && window.adBridge.showBanner('MREC'),
+    hideBanner: () => window.adBridge?.hideBanner && window.adBridge.hideBanner(),
+    interstitial: () => window.adBridge?.showInterstitial && window.adBridge.showInterstitial('dev'),
+    rewarded: () => window.adBridge?.showRewarded && window.adBridge.showRewarded('dev'),
+    rewardedInterstitial: () => window.adBridge?.showRewardedInterstitial && window.adBridge.showRewardedInterstitial('dev'),
+    appOpen: () => window.adBridge?.showAppOpen && window.adBridge.showAppOpen(),
+    native: () => window.adBridge?.showNative && window.adBridge.showNative(),
+    nativeVideo: () => window.adBridge?.showNativeVideo && window.adBridge.showNativeVideo(),
+    hideNative: () => window.adBridge?.hideNative && window.adBridge.hideNative()
+  };
+})();
+</script>
+
+
+<script>
+(function(){
+  if (window.__ad_timer_patch__) return;
+  window.__ad_timer_patch__ = true;
+
+  window.pauseTimer = function(){
+    try {
+      if (window.timer) { clearInterval(window.timer); window.timer = null; }
+    } catch(e){}
+  };
+
+  window.resumeTimer = function(){
+    try {
+      if (window.timer) return;
+      if (typeof window.timeLeft !== 'number' || window.timeLeft <= 0) return;
+      if (window.timerDisplay) {
+        window.timerDisplay.classList.remove('hidden');
+        window.timerDisplay.textContent = window.timeLeft;
+      }
+      window.timer = setInterval(function(){
+        try {
+          window.timeLeft--;
+          if (window.timerDisplay) window.timerDisplay.textContent = window.timeLeft;
+          if (window.timeLeft <= 0) {
+            clearInterval(window.timer);
+            window.timer = null;
+            if (typeof window.handleTimeUp === 'function') window.handleTimeUp();
+          }
+        } catch(e){}
+      }, 1000);
+    } catch(e){}
+  };
+
+  // Android bridge mappings
+  window.__pauseTimer  = window.pauseTimer;
+  window.__resumeTimer = window.resumeTimer;
+  window.__showHint = function(tag){
+    try {
+      if (typeof openHintModal === 'function') { openHintModal(); return; }
+      if (typeof showHint === 'function') { showHint(tag); return; }
+      var el = document.querySelector('#hint, .hint-panel, .hint'); 
+      if (el) el.classList.remove('hidden');
+    } catch(e){}
+  };
+  window.__setBannerSafePadding = function(on){
+    try { document.body.classList.toggle('banner-on', !!on); } catch(e){}
+  };
+
+  // Ensure hint button triggers rewarded ad
+  function ensureHintHook(){
+    var btn = document.querySelector('#hint-btn, button[data-role="hint"], .hint-btn');
+    if (!btn || btn.__kh_hooked__) return;
+    btn.__kh_hooked__ = true;
+    btn.addEventListener('click', function(ev){
+      try {
+        if (ev) ev.preventDefault();
+        if (window.adBridge && typeof window.adBridge.showRewarded === 'function') {
+          window.adBridge.showRewarded('hint');
+        }
+      } catch(e){}
+    });
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', ensureHintHook);
+  } else {
+    ensureHintHook();
+  }
+})();
 </script>
 
 </body>
